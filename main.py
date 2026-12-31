@@ -29,6 +29,7 @@ def parse_args():
     parser.add_argument("--openrouter-model", type=str, default=None, help="Deprecated: Use --claude-model instead")
     parser.add_argument("--sources", type=str, default="linkedin,glassdoor", help="Comma-separated list of job sources to scrape (default: 'linkedin,glassdoor')")
     parser.add_argument("--manual", type=str, default=None, help="Path to a manual JSON file with company jobs to tailor directly without scraping")
+    parser.add_argument("--no-docs", action="store_true", help="Skip resume and cover letter generation; only scrape, score, and export 7+ jobs")
     
     args = parser.parse_args()
     if not args.groq_model:
@@ -967,8 +968,11 @@ def main():
     export_to_json(processed_jobs, args.output)
 
 
-    # Match CV
-    if os.path.exists(args.cv):
+    # Match CV and generate documents unless --no-docs is set
+    if args.no_docs:
+        print("\n[--no-docs] Skipping CV matching, resume, and cover letter generation.")
+        print_jobs_table(args.output)
+    elif os.path.exists(args.cv):
         try:
             all_results, matched_results = run_cv_matching(
                 cv_path=args.cv,
