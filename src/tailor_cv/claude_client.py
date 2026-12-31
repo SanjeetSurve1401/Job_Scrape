@@ -3,8 +3,31 @@ import requests
 import json
 import time
 import re
+from datetime import datetime
 from typing import Dict, Any, Tuple
 from src.config import Config
+
+
+def get_llm_client(model: str = None, api_key: str = None, max_budget: float = None):
+    """
+    Factory: returns ClaudeClient or GoogleClient based on API_KEY in .env.
+    API_KEY=CLAUDE_API_KEY  -> ClaudeClient
+    API_KEY=GOOGLE_API_KEY  -> GoogleClient
+    """
+    provider = Config.get_active_provider()
+    if provider == "google":
+        from src.tailor_cv.google_client import GoogleClient
+        return GoogleClient(
+            api_key=api_key or Config.GOOGLE_API_KEY,
+            model=model,
+            max_budget=max_budget,
+        )
+    # default: claude
+    return ClaudeClient(
+        api_key=api_key or Config.CLAUDE_API,
+        model=model or "claude-haiku-4-5-20251001",
+        max_budget=max_budget,
+    )
 
 def accumulate_job_tokens(job_dict: dict, usage: dict):
     """
@@ -316,6 +339,7 @@ Site: {job_details.get('site', 'N/A')}
         Generates customized cover letter data.
         Returns a dictionary containing the cover letter parameters.
         """
+        current_date = datetime.now().strftime("%B %d, %Y")
         job_info = f"Title: {job_details.get('title', 'N/A')}\nCompany: {job_details.get('company', 'N/A')}\nDescription: {job_details.get('about_job', 'N/A')}"
         system_prompt = (
             "You are an expert career consultant.\n"
@@ -329,7 +353,7 @@ Site: {job_details.get('site', 'N/A')}
             "{\n"
             "  \"recipient_name\": \"Hiring Manager or Recruitment Team\",\n"
             "  \"company_name\": \"Company Name\",\n"
-            "  \"date\": \"Current Date (e.g., July 6, 2026)\",\n"
+            f"  \"date\": \"{current_date}\",\n"
             "  \"subject\": \"Application for [Job Title] - [Candidate Name]\",\n"
             "  \"salutation\": \"Dear Hiring Manager,\",\n"
             "  \"opening_paragraph\": \"Introduction of the candidate, the role they are applying for, and why they are interested in the company.\",\n"
@@ -356,6 +380,7 @@ Site: {job_details.get('site', 'N/A')}
         clean_text = clean_text.strip()
         
         data = json.loads(clean_text)
+        data["date"] = current_date
         return {
             "data": data,
             "usage": usage_stats
