@@ -243,11 +243,9 @@ class GlassdoorScraper(BaseScraper):
             query_role = urllib.parse.quote(role)
             query_loc = urllib.parse.quote(location)
             url = f"https://www.glassdoor.com/Job/jobs.htm?sc.keyword={query_role}&locN={query_loc}"
-            if start_offset > 0:
-                page_num = (start_offset // limit) + 1
-                url += f"&p={page_num}"
+            page_num = (start_offset // limit) + 1 if start_offset > 0 else 1
             
-            print(f"[Glassdoor] Navigating to: {url}")
+            print(f"[Glassdoor] Navigating to: {url} (target batch {page_num})")
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(5000)
@@ -262,6 +260,20 @@ class GlassdoorScraper(BaseScraper):
                     return []
                 
                 page.wait_for_selector("[data-test='job-listing-item'], ul", timeout=15000)
+
+                # Click 'Show more jobs' to load subsequent batches instead of relying on &p=
+                for click_idx in range(page_num - 1):
+                    try:
+                        load_more = page.locator("button[data-test='load-more'], button:has-text('Show more jobs')").first
+                        if load_more.count() > 0 and load_more.is_visible():
+                            load_more.click(timeout=5000)
+                            page.wait_for_timeout(3000)
+                        else:
+                            print(f"[Glassdoor] No more 'Show more jobs' button after {click_idx} click(s).")
+                            break
+                    except Exception as click_err:
+                        print(f"[Glassdoor] Stopped loading more jobs: {click_err}")
+                        break
             except Exception as e:
                 print(f"[Glassdoor] Warning: selector not found or timeout: {e}")
 
@@ -285,7 +297,13 @@ class GlassdoorScraper(BaseScraper):
             print("[Glassdoor] No job listings found.")
             return []
             
-        all_raw_jobs = all_raw_jobs[:limit]
+        if start_offset > 0:
+            if start_offset >= len(all_raw_jobs):
+                print(f"[Glassdoor] Offset {start_offset} is past available listings ({len(all_raw_jobs)}). Stopping.")
+                return []
+            all_raw_jobs = all_raw_jobs[start_offset:start_offset + limit]
+        else:
+            all_raw_jobs = all_raw_jobs[:limit]
         
         # Convert raw job data to Job objects
         for item in all_raw_jobs:
@@ -341,6 +359,12 @@ class GlassdoorScraper(BaseScraper):
                     if jl_match:
                         job_id = jl_match.group(1)
                 
+                age_in_days = header.get("ageInDays")
+                if age_in_days is not None:
+                    posted_date = "Today" if int(age_in_days) == 0 else f"{age_in_days}d ago"
+                else:
+                    posted_date = header.get("postedDate") or job_details.get("discoverDate") or None
+
                 job_obj = Job(
                     title=title,
                     company=company,
@@ -349,6 +373,7 @@ class GlassdoorScraper(BaseScraper):
                     site=["Glassdoor"],
                     url=url,
                     salary=salary,
+                    posted_date=posted_date,
                     job_id=job_id
                 )
                 scraped_jobs.append(job_obj)

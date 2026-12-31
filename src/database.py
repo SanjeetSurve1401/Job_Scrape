@@ -16,6 +16,17 @@ class DatabaseHandler(DatabaseInterface):
         
         # Create an index on dedup_key to ensure O(log n) search time
         self.collection.create_index("dedup_key", unique=True, sparse=True)
+        self.counters = self.db["counters"]
+
+    def _get_next_id(self) -> int:
+        """Atomically increments and returns the next numeric job ID from MongoDB counters."""
+        counter_doc = self.counters.find_one_and_update(
+            {"_id": self.collection.name},
+            {"$inc": {"seq": 1}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER
+        )
+        return counter_doc["seq"]
 
     def save_job(self, job: Job) -> Tuple[bool, dict]:
         """Saves or updates a job in MongoDB with O(log n) deduplication using dedup_key."""
@@ -59,6 +70,9 @@ class DatabaseHandler(DatabaseInterface):
             if hasattr(job, "tokens_consumed") and job.tokens_consumed is not None:
                 update_fields["tokens_consumed"] = job.tokens_consumed
 
+            if existing_job.get("id") is None:
+                update_fields["id"] = self._get_next_id()
+
             # Perform single round-trip update and fetch
             updated_doc = self.collection.find_one_and_update(
                 {"dedup_key": dedup_key},
@@ -70,6 +84,7 @@ class DatabaseHandler(DatabaseInterface):
         else:
             # Insert new job
             job_dict = job.to_dict()
+            job_dict["id"] = self._get_next_id()
             # Ensure sanitized values are stored
             job_dict["title"] = title
             job_dict["company"] = company

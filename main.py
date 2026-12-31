@@ -21,7 +21,7 @@ def parse_args():
     parser.add_argument("--experience", type=str, default=None, help="Required experience level, e.g., '1-3 years', 'Entry Level' (required for scraping)")
     parser.add_argument("--output", type=str, default=None, help="Path to save the JSON output file")
     parser.add_argument("--output-dir", type=str, default=None, help="Directory to save all outputs")
-    parser.add_argument("--limit", type=int, default=15, help="Total max jobs to scrape across all sources (default: 15)")
+    parser.add_argument("--limit", type=int, default=25, help="Total max jobs to scrape across all sources (default: 25)")
     parser.add_argument("--cv", type=str, default=None, help="Path to your CV PDF file")
     parser.add_argument("--match-only", action="store_true", help="Only run CV matching on existing scraped jobs json file")
     parser.add_argument("--claude-model", type=str, default="claude haiku 4.5", help="Claude model to use for matching and tailoring")
@@ -156,7 +156,8 @@ def export_to_json(saved_jobs: List[dict], output_path: str):
     for idx, doc in enumerate(saved_jobs, start=1):
         # Remove internal DB keys and add sequential serial number
         clean_doc = {k: v for k, v in doc.items() if k not in ("_id", "id", "dedup_key")}
-        clean_doc = {"sr_no": idx, **clean_doc}
+        job_id = clean_doc.pop("id", idx)
+        clean_doc = {"id": job_id, **clean_doc}
         output_list.append(clean_doc)
 
     try:
@@ -273,8 +274,8 @@ def generate_documents_for_all_jobs(args, outputs_dir):
                     tailor_idx += 1
                 else:
                     print(f"\n[{tailor_idx}/{len(target_tailor)}] Processing documents for '{title}' at '{company}'...")
-                    if "sr_no" not in job or job["sr_no"] is None:
-                        job["sr_no"] = idx
+                    if "id" not in job or job["id"] is None:
+                        job["id"] = idx
                     ats_score = generate_tailored_documents(
                         cv_path=args.cv,
                         job=job,
@@ -694,7 +695,7 @@ def run_manual_mode(args, outputs_dir: str):
         raw_company = job.get("company", "Unknown Company")
         company = " ".join(str(raw_company).replace("\n", " ").replace("\r", " ").split())
         
-        job["sr_no"] = idx
+        job["id"] = idx
         print(f"\n[{idx}/{len(target_jobs)}] Generating Tailored Documents for '{title}' at '{company}'...")
         ats_score = generate_tailored_documents(
             cv_path=args.cv,
@@ -907,7 +908,7 @@ def main():
     iteration = 1
     max_iterations = 6  # Safety limit to prevent infinite loops
     
-    total_limit = args.limit or 15
+    total_limit = args.limit or 25
     total_raw_scraped = 0
     total_new_inserted = 0
     total_updated_count = 0
@@ -947,11 +948,15 @@ def main():
                 url = job.get("url")
                 if url and url not in seen_job_urls:
                     seen_job_urls.add(url)
+                    if cv_text:
+                        score_val = job.get("score")
+                        if score_val is None or int(score_val) <= 6:
+                            continue
                     all_processed_jobs.append(job)
                     added_this_run += 1
                     
-            print(f"\n[Pipeline] Iteration {iteration} finished. Added {added_this_run} new verified jobs.")
-            print(f"[Pipeline] Current total verified jobs: {len(all_processed_jobs)} / {total_limit}")
+            print(f"\n[Pipeline] Iteration {iteration} finished. Added {added_this_run} new matching jobs.")
+            print(f"[Pipeline] Current total matching jobs (score 7+): {len(all_processed_jobs)} / {total_limit}" if cv_text else f"[Pipeline] Current total verified jobs: {len(all_processed_jobs)} / {total_limit}")
             
             if len(all_processed_jobs) >= total_limit:
                 break
@@ -960,8 +965,8 @@ def main():
                 print("[Pipeline] No more raw jobs found from sources. Stopping scraper loop.")
                 break
                 
-            # If we didn't add any new verified jobs, advance start_offset to get next batch of results
-            start_offset += max(stats.get("total_raw", 0), 15)
+            # Advance start_offset by the batch size actually scraped
+            start_offset += max(stats.get("total_raw", 0), 1)
             
         except Exception as graph_err:
             print(f"[Error] Scraper iteration failed: {graph_err}")

@@ -70,7 +70,7 @@ def run_cv_matching(
         clean_loc = " ".join(str(raw_loc).replace("\n", " ").replace("\r", " ").split())
         
         job_result = {
-            "sr_no": job.get("sr_no", idx),
+            "id": job.get("id", idx),
             "title": title,
             "company": company,
             "score": score,

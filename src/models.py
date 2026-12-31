@@ -15,6 +15,7 @@ class Job:
     salary: Optional[str] = None
     experience_required: Optional[str] = None
     scraped_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    posted_date: Optional[str] = None
     job_id: Optional[str] = None
     score: Optional[int] = None
     explanation: Optional[str] = None
@@ -41,6 +42,7 @@ class Job:
             "salary": self.salary,
             "experience_required": self.experience_required,
             "scraped_at": self.scraped_at.isoformat() if isinstance(self.scraped_at, datetime) else self.scraped_at,
+            "posted_date": self.posted_date,
             "job_id": self.job_id,
             "dedup_key": self.dedup_key(),
             "score": self.score,
