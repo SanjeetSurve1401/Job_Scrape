@@ -16,9 +16,9 @@ from src.graph import build_scraper_graph
 def parse_args():
     """Parses command-line arguments."""
     parser = argparse.ArgumentParser(description="SOLID Job Scraper for LinkedIn and Glassdoor")
-    parser.add_argument("--role", type=str, default="Software QA Engineer", help="Job role to search for")
-    parser.add_argument("--location", type=str, default="Pune", help="Location to search for")
-    parser.add_argument("--experience", type=str, default="1-3 years", help="Required experience level (e.g., '1-3 years', 'Entry Level')")
+    parser.add_argument("--role", type=str, default=None, help="Job role to search for (required for scraping)")
+    parser.add_argument("--location", type=str, default=None, help="Location to search for (required for scraping)")
+    parser.add_argument("--experience", type=str, default=None, help="Required experience level, e.g., '1-3 years', 'Entry Level' (required for scraping)")
     parser.add_argument("--output", type=str, default=None, help="Path to save the JSON output file")
     parser.add_argument("--output-dir", type=str, default=None, help="Directory to save all outputs")
     parser.add_argument("--limit", type=int, default=15, help="Total max jobs to scrape across all sources (default: 15)")
@@ -759,6 +759,22 @@ def main():
     # Resolve Output Path to be inside the data directory
     args.output = os.path.abspath(args.output) if args.output else os.path.join(outputs_dir, "scraped_jobs.json")
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
+
+    # Validate required scraping arguments before prompting for CV
+    if not args.manual and not args.match_only:
+        missing = [
+            flag for flag, val in (
+                ("--role", args.role),
+                ("--location", args.location),
+                ("--experience", args.experience),
+            )
+            if not val or not val.strip()
+        ]
+        if missing:
+            raise SystemExit(
+                f"[Error] Missing required argument(s): {', '.join(missing)}. "
+                "Please provide --role, --location, and --experience."
+            )
 
     # 2. Resolve CV Path (Bug 2)
     cv_text = ""
