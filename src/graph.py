@@ -31,22 +31,7 @@ def check_job_exists(job: Job, output_path: str = None) -> bool:
         except Exception:
             pass
 
-    # 2. Check local SQLite DB
-    sqlite_path = os.path.join(os.path.dirname(output_path or "data/scraped_jobs.json"), "scraped_jobs.db")
-    if os.path.exists(sqlite_path):
-        try:
-            import sqlite3
-            conn = sqlite3.connect(sqlite_path)
-            cursor = conn.cursor()
-            cursor.execute("SELECT 1 FROM jobs WHERE dedup_key = ? LIMIT 1", (dedup_key,))
-            row = cursor.fetchone()
-            conn.close()
-            if row:
-                return True
-        except Exception:
-            pass
-            
-    # 3. Check MongoDB if configured
+    # 2. Check MongoDB if configured
     if Config.MONGO_URI and Config.MONGO_URI.strip():
         try:
             from pymongo import MongoClient
@@ -160,23 +145,16 @@ def score_jobs_node(state: ScraperState) -> Dict[str, Any]:
 def save_jobs_node(state: ScraperState) -> Dict[str, Any]:
     processed_jobs = state.get("processed_jobs_list", [])
     
-    db = None
-    if Config.MONGO_URI and Config.MONGO_URI.strip():
-        try:
-            print("[LangGraph Save Node] Connecting to MongoDB...")
-            db = DatabaseHandler(
-                uri=Config.MONGO_URI,
-                db_name=Config.DB_NAME,
-                collection_name=Config.COLLECTION_NAME
-            )
-            print("[LangGraph Save Node] Connected to MongoDB successfully.")
-        except Exception as e:
-            print(f"[LangGraph Save Node Warning] MongoDB connection failed ({e})")
-            
-    if db is None:
-        output_file = state.get("output_path") or "jobs.json"
-        print(f"[LangGraph Save Node] Using local in-memory storage (file: {output_file}).")
-        db = LocalDatabaseHandler(filename=output_file)
+    if not Config.MONGO_URI or not Config.MONGO_URI.strip():
+        raise RuntimeError("MONGO_URI is not set in .env. MongoDB connection is required.")
+
+    print("[LangGraph Save Node] Connecting to MongoDB...")
+    db = DatabaseHandler(
+        uri=Config.MONGO_URI,
+        db_name=Config.DB_NAME,
+        collection_name=Config.COLLECTION_NAME
+    )
+    print("[LangGraph Save Node] Connected to MongoDB successfully.")
         
     new_inserted = 0
     updated_count = 0
