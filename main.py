@@ -30,6 +30,7 @@ def parse_args():
     parser.add_argument("--sources", type=str, default="linkedin,glassdoor", help="Comma-separated list of job sources to scrape (default: 'linkedin,glassdoor')")
     parser.add_argument("--manual", type=str, default=None, help="Path to a manual JSON file with company jobs to tailor directly without scraping")
     parser.add_argument("--no-docs", action="store_true", help="Skip resume and cover letter generation; only scrape, score, and export 7+ jobs")
+    parser.add_argument("--bot", action="store_true", help="Run continuously as a Telegram bot listening for /scrap commands")
     
     args = parser.parse_args()
     if not args.groq_model:
@@ -733,6 +734,11 @@ def run_manual_mode(args, outputs_dir: str):
 
 def main():
     args = parse_args()
+
+    if args.bot:
+        from src.telegram_bot import run_telegram_bot
+        run_telegram_bot()
+        return
 
     # Resolve data folder at project's root location
     project_root = os.path.dirname(os.path.abspath(__file__))
