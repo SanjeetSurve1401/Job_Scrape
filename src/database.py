@@ -1,7 +1,8 @@
 import os
 import json
-from datetime import datetime
-from typing import Tuple, List, Dict, Any
+from datetime import datetime, timezone
+from typing import Tuple, List, Dict, Any, Optional
+from bson import Binary
 from pymongo import MongoClient, ReturnDocument
 from src.interfaces import DatabaseInterface
 from src.models import Job
@@ -17,6 +18,10 @@ class DatabaseHandler(DatabaseInterface):
         # Create an index on dedup_key to ensure O(log n) search time
         self.collection.create_index("dedup_key", unique=True, sparse=True)
         self.counters = self.db["counters"]
+        self.doc_files = self.db["DocFiles"]
+        self.doc_files.create_index("id", unique=True)
+        self.upload_cv = self.db["UploadCV"]
+        self.upload_cv.create_index("user_id", unique=True)
 
     def _get_next_id(self) -> int:
         """Atomically increments and returns the next numeric job ID from MongoDB counters."""
@@ -109,6 +114,66 @@ class DatabaseHandler(DatabaseInterface):
             job["_id"] = str(job["_id"])
         return jobs
 
+    def save_doc_files(
+        self,
+        job_id: int,
+        title: str = "",
+        company: str = "",
+        resume_pdf: Optional[bytes] = None,
+        resume_docx: Optional[bytes] = None,
+        cover_letter_pdf: Optional[bytes] = None,
+        cover_letter_docx: Optional[bytes] = None,
+        dedup_key: Optional[str] = None,
+    ) -> dict:
+        """Upserts resume and cover letter PDF/DOCX binaries into DocFiles linked by id."""
+        doc: Dict[str, Any] = {
+            "id": job_id,
+            "title": title,
+            "company": company,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if dedup_key is not None:
+            doc["dedupKey"] = dedup_key
+        if resume_pdf is not None:
+            doc["resume_pdf"] = Binary(resume_pdf)
+        if resume_docx is not None:
+            doc["resume_docx"] = Binary(resume_docx)
+        if cover_letter_pdf is not None:
+            doc["cover_letter_pdf"] = Binary(cover_letter_pdf)
+        if cover_letter_docx is not None:
+            doc["cover_letter_docx"] = Binary(cover_letter_docx)
+
+        return self.doc_files.find_one_and_update(
+            {"id": job_id},
+            {"$set": doc},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def save_uploaded_cv(self, user_id: str, filename: str, ext: str, data: bytes) -> dict:
+        """Replaces the user's CV in UploadCV (one doc per user_id)."""
+        doc = {
+            "user_id": str(user_id),
+            "filename": filename,
+            "ext": ext,
+            "data": Binary(data),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return self.upload_cv.find_one_and_update(
+            {"user_id": str(user_id)},
+            {"$set": doc},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def get_uploaded_cv(self, user_id: str) -> Optional[dict]:
+        """Returns the stored CV document for user_id, or None."""
+        return self.upload_cv.find_one({"user_id": str(user_id)})
+
+    def get_doc_files(self, job_id: int) -> Optional[dict]:
+        """Returns the stored DocFiles document for job_id, or None."""
+        return self.doc_files.find_one({"id": job_id})
+
     def close(self) -> None:
         """Closes connection to MongoDB."""
         try:
@@ -177,6 +242,66 @@ class LocalDatabaseHandler(DatabaseInterface):
     def get_all_jobs(self) -> list:
         """Returns all jobs stored in memory."""
         return list(self._jobs.values())
+
+    def save_doc_files(
+        self,
+        job_id: int,
+        title: str = "",
+        company: str = "",
+        resume_pdf: Optional[bytes] = None,
+        resume_docx: Optional[bytes] = None,
+        cover_letter_pdf: Optional[bytes] = None,
+        cover_letter_docx: Optional[bytes] = None,
+        dedup_key: Optional[str] = None,
+    ) -> dict:
+        """Upserts resume and cover letter PDF/DOCX binaries into DocFiles linked by id."""
+        doc: Dict[str, Any] = {
+            "id": job_id,
+            "title": title,
+            "company": company,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if dedup_key is not None:
+            doc["dedupKey"] = dedup_key
+        if resume_pdf is not None:
+            doc["resume_pdf"] = Binary(resume_pdf)
+        if resume_docx is not None:
+            doc["resume_docx"] = Binary(resume_docx)
+        if cover_letter_pdf is not None:
+            doc["cover_letter_pdf"] = Binary(cover_letter_pdf)
+        if cover_letter_docx is not None:
+            doc["cover_letter_docx"] = Binary(cover_letter_docx)
+
+        return self.doc_files.find_one_and_update(
+            {"id": job_id},
+            {"$set": doc},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def save_uploaded_cv(self, user_id: str, filename: str, ext: str, data: bytes) -> dict:
+        """Replaces the user's CV in UploadCV (one doc per user_id)."""
+        doc = {
+            "user_id": str(user_id),
+            "filename": filename,
+            "ext": ext,
+            "data": Binary(data),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return self.upload_cv.find_one_and_update(
+            {"user_id": str(user_id)},
+            {"$set": doc},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def get_uploaded_cv(self, user_id: str) -> Optional[dict]:
+        """Returns the stored CV document for user_id, or None."""
+        return self.upload_cv.find_one({"user_id": str(user_id)})
+
+    def get_doc_files(self, job_id: int) -> Optional[dict]:
+        """Returns the stored DocFiles document for job_id, or None."""
+        return self.doc_files.find_one({"id": job_id})
 
     def close(self) -> None:
         """No-op close for in-memory fallback."""
