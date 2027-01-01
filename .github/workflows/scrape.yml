@@ -1,0 +1,36 @@
+name: Scheduled Job Scrape
+
+on:
+  schedule:
+    - cron: "30 2,14 * * *" # 8:00 AM & 8:00 PM IST (UTC)
+  workflow_dispatch:
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Run scraper
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+          LINKEDIN_COOKIE: ${{ secrets.LINKEDIN_COOKIE }}
+          LINKEDIN_STORAGE_STATE: ${{ secrets.LINKEDIN_STORAGE_STATE }}
+          GLASSDOOR_COOKIE: ${{ secrets.GLASSDOOR_COOKIE }}
+          GLASSDOOR_STORAGE_STATE: ${{ secrets.GLASSDOOR_STORAGE_STATE }}
+        run: python main.py
