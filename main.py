@@ -16,12 +16,12 @@ from src.graph import build_scraper_graph
 def parse_args():
     """Parses command-line arguments."""
     parser = argparse.ArgumentParser(description="SOLID Job Scraper for LinkedIn and Glassdoor")
-    parser.add_argument("--role", type=str, default="Software QA Engineer", help="Job role to search for")
-    parser.add_argument("--location", type=str, default="Pune", help="Location to search for")
-    parser.add_argument("--experience", type=str, default="1-3 years", help="Required experience level (e.g., '1-3 years', 'Entry Level')")
+    parser.add_argument("--role", type=str, default=None, help="Job role to search for (required for scraping)")
+    parser.add_argument("--location", type=str, default=None, help="Location to search for (required for scraping)")
+    parser.add_argument("--experience", type=str, default=None, help="Required experience level, e.g., '1-3 years', 'Entry Level' (required for scraping)")
     parser.add_argument("--output", type=str, default=None, help="Path to save the JSON output file")
     parser.add_argument("--output-dir", type=str, default=None, help="Directory to save all outputs")
-    parser.add_argument("--limit", type=int, default=15, help="Total max jobs to scrape across all sources (default: 15)")
+    parser.add_argument("--limit", type=int, default=25, help="Total max jobs to scrape across all sources (default: 25)")
     parser.add_argument("--cv", type=str, default=None, help="Path to your CV PDF file")
     parser.add_argument("--match-only", action="store_true", help="Only run CV matching on existing scraped jobs json file")
     parser.add_argument("--claude-model", type=str, default="claude haiku 4.5", help="Claude model to use for matching and tailoring")
@@ -29,6 +29,8 @@ def parse_args():
     parser.add_argument("--openrouter-model", type=str, default=None, help="Deprecated: Use --claude-model instead")
     parser.add_argument("--sources", type=str, default="linkedin,glassdoor", help="Comma-separated list of job sources to scrape (default: 'linkedin,glassdoor')")
     parser.add_argument("--manual", type=str, default=None, help="Path to a manual JSON file with company jobs to tailor directly without scraping")
+    parser.add_argument("--no-docs", action="store_true", help="Skip resume and cover letter generation; only scrape, score, and export 7+ jobs")
+    parser.add_argument("--bot", action="store_true", help="Run continuously as a Telegram bot listening for /scrap commands")
     
     args = parser.parse_args()
     if not args.groq_model:
@@ -155,7 +157,8 @@ def export_to_json(saved_jobs: List[dict], output_path: str):
     for idx, doc in enumerate(saved_jobs, start=1):
         # Remove internal DB keys and add sequential serial number
         clean_doc = {k: v for k, v in doc.items() if k not in ("_id", "id", "dedup_key")}
-        clean_doc = {"sr_no": idx, **clean_doc}
+        job_id = clean_doc.pop("id", idx)
+        clean_doc = {"id": job_id, **clean_doc}
         output_list.append(clean_doc)
 
     try:
@@ -272,8 +275,8 @@ def generate_documents_for_all_jobs(args, outputs_dir):
                     tailor_idx += 1
                 else:
                     print(f"\n[{tailor_idx}/{len(target_tailor)}] Processing documents for '{title}' at '{company}'...")
-                    if "sr_no" not in job or job["sr_no"] is None:
-                        job["sr_no"] = idx
+                    if "id" not in job or job["id"] is None:
+                        job["id"] = idx
                     ats_score = generate_tailored_documents(
                         cv_path=args.cv,
                         job=job,
@@ -693,7 +696,7 @@ def run_manual_mode(args, outputs_dir: str):
         raw_company = job.get("company", "Unknown Company")
         company = " ".join(str(raw_company).replace("\n", " ").replace("\r", " ").split())
         
-        job["sr_no"] = idx
+        job["id"] = idx
         print(f"\n[{idx}/{len(target_jobs)}] Generating Tailored Documents for '{title}' at '{company}'...")
         ats_score = generate_tailored_documents(
             cv_path=args.cv,
@@ -732,6 +735,11 @@ def run_manual_mode(args, outputs_dir: str):
 def main():
     args = parse_args()
 
+    if args.bot:
+        from src.telegram_bot import run_telegram_bot
+        run_telegram_bot()
+        return
+
     # Resolve data folder at project's root location
     project_root = os.path.dirname(os.path.abspath(__file__))
     outputs_dir = os.path.abspath(args.output_dir) if args.output_dir else os.path.join(project_root, "data")
@@ -758,6 +766,22 @@ def main():
     # Resolve Output Path to be inside the data directory
     args.output = os.path.abspath(args.output) if args.output else os.path.join(outputs_dir, "scraped_jobs.json")
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
+
+    # Validate required scraping arguments before prompting for CV
+    if not args.manual and not args.match_only:
+        missing = [
+            flag for flag, val in (
+                ("--role", args.role),
+                ("--location", args.location),
+                ("--experience", args.experience),
+            )
+            if not val or not val.strip()
+        ]
+        if missing:
+            raise SystemExit(
+                f"[Error] Missing required argument(s): {', '.join(missing)}. "
+                "Please provide --role, --location, and --experience."
+            )
 
     # 2. Resolve CV Path (Bug 2)
     cv_text = ""
@@ -890,7 +914,7 @@ def main():
     iteration = 1
     max_iterations = 6  # Safety limit to prevent infinite loops
     
-    total_limit = args.limit or 15
+    total_limit = args.limit or 25
     total_raw_scraped = 0
     total_new_inserted = 0
     total_updated_count = 0
@@ -930,11 +954,15 @@ def main():
                 url = job.get("url")
                 if url and url not in seen_job_urls:
                     seen_job_urls.add(url)
+                    if cv_text:
+                        score_val = job.get("score")
+                        if score_val is None or int(score_val) <= 6:
+                            continue
                     all_processed_jobs.append(job)
                     added_this_run += 1
                     
-            print(f"\n[Pipeline] Iteration {iteration} finished. Added {added_this_run} new verified jobs.")
-            print(f"[Pipeline] Current total verified jobs: {len(all_processed_jobs)} / {total_limit}")
+            print(f"\n[Pipeline] Iteration {iteration} finished. Added {added_this_run} new matching jobs.")
+            print(f"[Pipeline] Current total matching jobs (score 7+): {len(all_processed_jobs)} / {total_limit}" if cv_text else f"[Pipeline] Current total verified jobs: {len(all_processed_jobs)} / {total_limit}")
             
             if len(all_processed_jobs) >= total_limit:
                 break
@@ -943,8 +971,8 @@ def main():
                 print("[Pipeline] No more raw jobs found from sources. Stopping scraper loop.")
                 break
                 
-            # If we didn't add any new verified jobs, advance start_offset to get next batch of results
-            start_offset += max(stats.get("total_raw", 0), 15)
+            # Advance start_offset by the batch size actually scraped
+            start_offset += max(stats.get("total_raw", 0), 1)
             
         except Exception as graph_err:
             print(f"[Error] Scraper iteration failed: {graph_err}")
@@ -967,8 +995,11 @@ def main():
     export_to_json(processed_jobs, args.output)
 
 
-    # Match CV
-    if os.path.exists(args.cv):
+    # Match CV and generate documents unless --no-docs is set
+    if args.no_docs:
+        print("\n[--no-docs] Skipping CV matching, resume, and cover letter generation.")
+        print_jobs_table(args.output)
+    elif os.path.exists(args.cv):
         try:
             all_results, matched_results = run_cv_matching(
                 cv_path=args.cv,

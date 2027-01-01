@@ -48,6 +48,10 @@ class LinkedInScraper(BaseScraper):
                     comp_elem = c.select_one('.base-search-card__subtitle')
                     link_elem = c.find('a', href=True)
                     loc_elem = c.select_one('.job-search-card__location')
+                    date_elem = c.select_one('time.job-search-card__listdate, time.job-search-card__listdate--new, time')
+                    posted_date = None
+                    if date_elem:
+                        posted_date = date_elem.get_text(strip=True) or date_elem.get('datetime')
                     if title_elem and comp_elem and link_elem:
                         href = link_elem['href']
                         m = re.search(r'/jobs/view/[^?]*?(\d+)', href) or re.search(r'/jobs/view/(\d+)', href)
@@ -58,7 +62,8 @@ class LinkedInScraper(BaseScraper):
                             'title': title_elem.get_text(strip=True),
                             'company': comp_elem.get_text(strip=True),
                             'location_name': loc_elem.get_text(strip=True) if loc_elem else location,
-                            'job_url': clean_url
+                            'job_url': clean_url,
+                            'posted_date': posted_date
                         })
                 return results
         except Exception as e:
@@ -206,6 +211,11 @@ class LinkedInScraper(BaseScraper):
                             loc_elem = card.select_one(".job-card-container__metadata-item, .job-card-container__primary-description, .job-search-card__location")
                             loc_name = loc_elem.get_text().strip() if loc_elem else location
                             loc_name = " ".join(loc_name.split())
+
+                            date_elem = card.select_one("time.job-search-card__listdate, time.job-search-card__listdate--new, time")
+                            posted_date = None
+                            if date_elem:
+                                posted_date = date_elem.get_text(strip=True) or date_elem.get("datetime")
                             
                             if title and company:
                                 clean_url = f"https://www.linkedin.com/jobs/view/{job_id}"
@@ -214,7 +224,8 @@ class LinkedInScraper(BaseScraper):
                                     "title": title,
                                     "company": company,
                                     "location_name": loc_name,
-                                    "job_url": clean_url
+                                    "job_url": clean_url,
+                                    "posted_date": posted_date
                                 })
                     except Exception as pw_err:
                         pass
@@ -265,6 +276,7 @@ class LinkedInScraper(BaseScraper):
                         about_job=about_job,
                         site=["LinkedIn"],
                         url=info["job_url"],
+                        posted_date=info.get("posted_date"),
                         job_id=jid
                     )
                     scraped_jobs.append(job_obj)
